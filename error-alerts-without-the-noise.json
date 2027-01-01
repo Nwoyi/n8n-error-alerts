@@ -1,0 +1,674 @@
+{
+  "id": "rkFreeAlerts0001",
+  "name": "Error alerts without the noise (n8n Reliability Kit, free version)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Error alerts without the noise\nOne clear message per problem, even when a workflow fails again and again.\n\n### How it works\n1. Any workflow that fails sends its error here.\n2. The error is described in plain words: which node, what type, what to check first.\n3. It is logged in a data table, with obvious keys and tokens hidden.\n4. The first one sends an alert. The same error is then only counted for 30 minutes. If the alert could not be delivered, the next error tries again.\n\n### Setup\n1. Press **Execute workflow** on **Run once: create the table**.\n2. Open **Settings** and paste a Slack, Discord or Telegram address. Other addresses get JSON. Telegram: `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`\n3. Publish this workflow.\n4. In each workflow you want watched: **Settings > Error workflow >** pick this one.\n\n### Customization\nChange `WINDOW_MINUTES` or add your own rules in **Describe the error**.\n\nn8n only calls error workflows for published runs, never for manual tests.",
+        "width": 500,
+        "height": 570
+      },
+      "id": "a4d2f86d-6163-42ea-acab-40c46dd621a6",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -540,
+        -200
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "86c83476-b62f-4df2-ae14-6f314a9f6856",
+      "name": "When a workflow fails",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keeps obvious login data out of logs and alerts.\nconst redact = (s) => String(s ?? '')\n  .replace(/\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+\\/=-]{6,}/gi, '$1 [hidden]')\n  .replace(/([?&](?:[a-z0-9_-]*(?:key|token|secret|signature|password|auth)[a-z0-9_-]*)=)[^&\\s\"']+/gi, '$1[hidden]')\n  .replace(/\\b(sk|pk|rk|ghp|gho|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}/g, '[hidden]')\n  .replace(/hooks\\.slack\\.com\\/services\\/\\S+/gi, 'hooks.slack.com/services/[hidden]')\n  .replace(/\\/bot\\d+:[A-Za-z0-9_-]+/g, '/bot[hidden]');\n\nconst WINDOW_MINUTES = 30; // the same error alerts once in this time\n\nconst input = $input.first().json;\n// Two payload shapes: a failed execution, or a trigger that could not start.\nconst execution = input.execution ?? {};\nconst err = execution.error ?? input.trigger?.error ?? {};\nconst workflow = input.workflow ?? {};\n\nconst message = redact(err.message || err.description || 'Unknown error').slice(0, 500);\nconst node = String(execution.lastNodeExecuted || err.node?.name || err.cause?.node?.name || (input.trigger ? 'Trigger' : 'Unknown node'));\nconst text = [message, redact(err.description), err.httpCode, err.name].join(' ').toLowerCase();\n\nconst RULES = [\n  ['rate limit', /\\b429\\b|too many requests|rate limit/, 'The API is throttling you. Slow the workflow down.'],\n  ['sign-in', /\\b401\\b|\\b403\\b|unauthori[sz]ed|forbidden|invalid.*(token|api key|credential)|credential|token.*expired/, 'Open the credential used by this node, reconnect it, then retry the execution.'],\n  ['timeout', /timed? ?out|etimedout|econnaborted|\\b504\\b/, 'The service answered too slowly. Check its status page before raising the timeout.'],\n  ['network', /econnrefused|econnreset|enotfound|eai_again|socket hang up|refused the connection|network/, 'n8n could not reach the service. Check the address, DNS and firewall.'],\n  ['service down', /\\b50[0-3]\\b|bad gateway|service unavailable|internal server error/, 'The other service failed. Retry the execution once it is back.'],\n  ['bad request', /\\b400\\b|\\b404\\b|\\b409\\b|\\b422\\b|bad request|not be found|not found|validation/, 'The service rejected what was sent. Look at the input of the failing node.'],\n  ['data or code', /cannot read prop|is not defined|undefined|unexpected token|json|referenceerror|typeerror/, 'An item did not have the expected shape. Look at the input of the failing node.'],\n];\nconst [category, , hint] = RULES.find(([, re]) => re.test(text)) ?? ['other', null, 'Open the execution to see what the node received.'];\n\n// Same workflow + node + message shape = same problem. Ids, numbers and quoted values are ignored.\nconst shape = message.toLowerCase()\n  .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, '#').replace(/\"[^\"]*\"|'[^']*'/g, '#').replace(/\\b[0-9a-f]{12,}\\b/g, '#').replace(/\\d+/g, '#');\nconst hash = (s) => { let a = 0xdeadbeef, b = 0x41c6ce57;\n  for (const ch of s) { const c = ch.codePointAt(0); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }\n  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);\n  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);\n  return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0'); };\n\nreturn [{ json: {\n  fingerprint: hash([workflow.id ?? workflow.name, node, shape].join('|')),\n  window_minutes: WINDOW_MINUTES,\n  workflow_id: String(workflow.id ?? ''),\n  workflow_name: String(workflow.name ?? 'Unknown workflow'),\n  node_name: node,\n  category,\n  message,\n  hint,\n  execution_url: String(execution.url ?? ''),\n} }];\n"
+      },
+      "id": "da0d9812-6b83-4515-a661-923aeaee1fb1",
+      "name": "Describe the error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "rk_errors"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fingerprint": "={{ $json.fingerprint }}",
+            "workflow_id": "={{ $json.workflow_id }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "node_name": "={{ $json.node_name }}",
+            "category": "={{ $json.category }}",
+            "message": "={{ $json.message }}",
+            "execution_url": "={{ $json.execution_url }}",
+            "alert_status": "pending"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "fingerprint",
+              "displayName": "fingerprint",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "node_name",
+              "displayName": "node_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_url",
+              "displayName": "execution_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "alert_status",
+              "displayName": "alert_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        }
+      },
+      "id": "0a28383e-c686-4cb2-a34d-05bc28078abb",
+      "name": "Log the error",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "id": "ce68fe87-29d2-4d47-aa40-2a4f050f538f",
+      "name": "Let a burst settle",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "rk_errors"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "fingerprint",
+              "condition": "eq",
+              "keyValue": "={{ $('Describe the error').first().json.fingerprint }}"
+            },
+            {
+              "keyName": "createdAt",
+              "condition": "gte",
+              "keyValue": "={{ $now.toUTC().minus({ minutes: $('Describe the error').first().json.window_minutes * 2 }).toISO() }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "0d02c74b-1031-40b0-a535-8911769b8788",
+      "name": "Get the same error",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        100
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every error writes its row first and then looks at the recent ones.\n// Only the earliest row alerts, so a burst of identical errors sends one message.\n// If that alert could not be delivered, the next error tries again.\nconst e = $('Describe the error').first().json;\nconst me = $('Log the error').first().json;\nconst earlier = $input.all().map((i) => i.json).filter((r) => r.id < me.id);\nconst windowStart = Date.now() - e.window_minutes * 60000;\nconst alreadyAlerted = earlier.some((r) => ['pending', 'sent'].includes(r.alert_status) && new Date(r.createdAt).getTime() >= windowStart);\nconst repeats = earlier.filter((r) => r.alert_status === 'repeat').length;\n\nconst lines = [\n  e.message,\n  '',\n  'Workflow: ' + e.workflow_name,\n  'Node: ' + e.node_name,\n  'Type: ' + e.category,\n  'Check first: ' + e.hint,\n];\nif (repeats) lines.push('Also happened ' + repeats + (repeats === 1 ? ' time' : ' times') + ' in the last ' + e.window_minutes * 2 + ' minutes');\nif (e.execution_url) lines.push('Open it: ' + e.execution_url);\n\nreturn [{ json: {\n  row_id: me.id,\n  should_alert: !alreadyAlerted,\n  title: e.workflow_name + ' failed (' + e.category + ')',\n  text: lines.join('\\n'),\n  severity: 'error',\n} }];\n"
+      },
+      "id": "dcc16a37-ab74-4f09-a7f4-8b2a72c6d1f1",
+      "name": "First in this window?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.should_alert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "db806b7a-5032-48af-a16e-d5f3d7dd94b1",
+      "name": "Alert now?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1320,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a0",
+              "name": "webhook_url",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "a1",
+              "name": "instance_name",
+              "value": "n8n",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0d8d6782-2138-4083-afa0-2a41f0da24d5",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Picks the right message format from the address, so one setting is enough.\nconst settings = $('Settings').first().json;\nconst url = String(settings.webhook_url ?? '').trim();\nconst { title, text, severity } = $('First in this window?').first().json;\nconst where = settings.instance_name ? ' [' + settings.instance_name + ']' : '';\nconst full = title + where + '\\n' + text;\nconst cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);\n\nlet channel = 'generic';\nlet payload = { title, text, severity: severity || 'error', instance: settings.instance_name || '' };\nif (/^https:\\/\\/hooks\\.slack(-gov)?\\.com\\//.test(url)) {\n  channel = 'slack';\n  payload = { text: cut(full.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), 3500) };\n} else if (/^https:\\/\\/(\\w+\\.)?discord(app)?\\.com\\/api\\/webhooks\\//.test(url)) {\n  channel = 'discord';\n  payload = { content: cut(full, 2000), allowed_mentions: { parse: [] } };\n} else if (/^https:\\/\\/api\\.telegram\\.org\\/bot/.test(url)) {\n  channel = 'telegram';\n  payload = { text: cut(full, 4000), link_preview_options: { is_disabled: true } };\n}\n\nreturn [{ json: { configured: /^https?:\\/\\//.test(url), url, channel, payload } }];\n"
+      },
+      "id": "d4fa9a90-1191-4ab5-a724-fab7d3e1a02a",
+      "name": "Write the message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "dbb0783e-358c-4363-a6ce-6fbde15ed41f",
+      "name": "Post the alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1980,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "rk_errors"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('First in this window?').first().json.row_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "alert_status": "={{ $json.statusCode >= 200 && $json.statusCode < 300 ? 'sent' : 'failed' }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "alert_status",
+              "displayName": "alert_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        }
+      },
+      "id": "8b1853d9-3f2a-4c92-a9e8-48268a868ee3",
+      "name": "Save alert result",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "00e6646d-b948-431b-a30d-becf79144489",
+      "name": "Run once: create the table",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "rk_errors",
+        "columns": {
+          "column": [
+            {
+              "name": "fingerprint",
+              "type": "string"
+            },
+            {
+              "name": "workflow_id",
+              "type": "string"
+            },
+            {
+              "name": "workflow_name",
+              "type": "string"
+            },
+            {
+              "name": "node_name",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            },
+            {
+              "name": "message",
+              "type": "string"
+            },
+            {
+              "name": "execution_url",
+              "type": "string"
+            },
+            {
+              "name": "alert_status",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "fba9e75d-2087-42fe-a518-bc04ee134b4c",
+      "name": "Create rk_errors",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Run this part once",
+        "width": 470,
+        "height": 260,
+        "color": 4
+      },
+      "id": "e3599894-f082-41c5-a431-111c7f719994",
+      "name": "Note setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -30,
+        330
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "rk_errors"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.row_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "alert_status": "repeat"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "alert_status",
+              "displayName": "alert_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        }
+      },
+      "id": "bb4ef177-3cab-4968-abf9-ac27e9e4e097",
+      "name": "Count as a repeat",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Describe and log",
+        "width": 430,
+        "height": 280,
+        "color": 7
+      },
+      "id": "2efc8e79-c8a8-47cf-ab58-2fae26d21747",
+      "name": "Note log",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Only the first of a burst gets through",
+        "width": 860,
+        "height": 280,
+        "color": 7
+      },
+      "id": "4d1271b5-e7fc-4cac-a71f-0e67e4e71bd1",
+      "name": "Note decide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        630,
+        -20
+      ]
+    }
+  ],
+  "connections": {
+    "When a workflow fails": {
+      "main": [
+        [
+          {
+            "node": "Describe the error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe the error": {
+      "main": [
+        [
+          {
+            "node": "Log the error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log the error": {
+      "main": [
+        [
+          {
+            "node": "Let a burst settle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Let a burst settle": {
+      "main": [
+        [
+          {
+            "node": "Get the same error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get the same error": {
+      "main": [
+        [
+          {
+            "node": "First in this window?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First in this window?": {
+      "main": [
+        [
+          {
+            "node": "Alert now?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Write the message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the message": {
+      "main": [
+        [
+          {
+            "node": "Post the alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post the alert": {
+      "main": [
+        [
+          {
+            "node": "Save alert result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert now?": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Count as a repeat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run once: create the table": {
+      "main": [
+        [
+          {
+            "node": "Create rk_errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
