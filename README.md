@@ -26,6 +26,8 @@ n8n calls error workflows only for published runs, so a manual test will not sen
 3. The error is saved in an n8n data table called `rk_errors`.
 4. The first one sends an alert. The rest are counted. If the alert could not be delivered, the next error tries again.
 
+Want to build it yourself? Read [How to stop n8n from sending the same error alert over and over](guides/stop-repeated-n8n-error-alerts.md).
+
 ## Good to know
 
 - Change `WINDOW_MINUTES` in **Describe the error** for a shorter or longer window.
